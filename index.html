@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>AB-61 — Penstock Anchor Block — Engineering 3D Model</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:#0a0f18;overflow:hidden;font-family:'Segoe UI',system-ui,sans-serif}
+  #bar{position:fixed;top:0;left:0;right:0;z-index:10;padding:10px 14px;
+    background:linear-gradient(180deg,#0f172aee,#0f172a00);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  #bar .title{color:#e2e8f0;font-size:13px;font-weight:600;letter-spacing:.3px;margin-right:8px}
+  #bar .title small{display:block;font-weight:400;color:#94a3b8;font-size:10px;letter-spacing:.4px;text-transform:uppercase}
+  #bar .grp{display:flex;gap:6px;align-items:center;padding-left:12px;border-left:1px solid #334155}
+  #bar .grp:first-of-type{border-left:none;padding-left:0}
+  #bar button{background:#1e293b;border:1px solid #334155;color:#e2e8f0;padding:6px 11px;
+    border-radius:6px;font-size:11.5px;cursor:pointer;font-family:inherit;letter-spacing:.2px}
+  #bar button:hover{background:#334155}
+  #bar button.active{background:#c9a227;border-color:#c9a227;color:#1a1204;font-weight:600}
+  #c{position:fixed;inset:0}
+
+  #panel{position:fixed;top:64px;right:14px;z-index:10;width:252px;
+    background:#0f172ae6;border:1px solid #29405a;border-radius:8px;color:#dbe4ee;
+    font-size:11.5px;line-height:1.5;backdrop-filter:blur(3px)}
+  #panel h3{font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:#c9a227;
+    padding:10px 12px 6px;border-bottom:1px solid #1e2f42;font-weight:700}
+  #panel table{width:100%;border-collapse:collapse;padding:0 12px}
+  #panel td{padding:3px 12px;font-variant-numeric:tabular-nums}
+  #panel td.k{color:#8fa3ba}
+  #panel td.v{text-align:right;color:#eef3f8;font-family:'Consolas',monospace}
+  #panel .derived{border-top:1px dashed #1e2f42;margin-top:4px}
+  #panel .note{padding:8px 12px 10px;color:#7c8ea4;font-size:10px;font-style:italic;line-height:1.4}
+
+  #legend{position:fixed;bottom:14px;left:14px;z-index:10;
+    background:#0f172ae6;border:1px solid #29405a;border-radius:8px;color:#dbe4ee;
+    font-size:11px;padding:9px 12px;display:flex;flex-direction:column;gap:4px}
+  #legend .row{display:flex;align-items:center;gap:7px}
+  #legend .sw{width:14px;height:3px;border-radius:2px;flex:none}
+
+  #scalebar{position:fixed;bottom:14px;right:14px;z-index:10;color:#c9d3de;font-size:10px;
+    background:#0f172ae6;border:1px solid #29405a;border-radius:6px;padding:6px 10px;text-align:center}
+  #scalebar .bar{width:100px;height:5px;background:repeating-linear-gradient(90deg,#e2e8f0 0 20px,#334155 20px 40px);
+    border:1px solid #64748b;margin-top:3px}
+</style>
+</head>
+<body>
+<div id="bar">
+  <div class="grp">
+    <button id="btn-reset">Iso</button>
+    <button id="btn-front">Front</button>
+    <button id="btn-side">Side</button>
+    <button id="btn-top">Top</button>
+  </div>
+  <div class="grp">
+    <button id="btn-wire">Wireframe</button>
+    <button id="btn-dim" class="active">Dimensions</button>
+    <button id="btn-forces" class="active">Forces</button>
+    <button id="btn-grid" class="active">Grid</button>
+  </div>
+</div>
+
+<div id="panel">
+  <h3>Geometry (m)</h3>
+  <table id="geomTable"></table>
+  <h3 style="border-top:1px solid #1e2f42">Derived</h3>
+  <table id="derivedTable"></table>
+  <div class="note">Weight computed from block volume × assumed γ = 2.4 t/m³. Thrust forces shown are placeholders pending confirmed C-program output — verify against AB-61 calculation sheet before use.</div>
+</div>
+
+<div id="legend">
+  <div class="row"><div class="sw" style="background:#c9a227"></div>dimension / geometry</div>
+  <div class="row"><div class="sw" style="background:#3b82f6"></div>self-weight (W)</div>
+  <div class="row"><div class="sw" style="background:#ef4444"></div>pipe thrust (Fu / Fd)</div>
+  <div class="row"><div class="sw" style="background:#22c55e"></div>global axes (X / Y / Z)</div>
+</div>
+
+<div id="scalebar">1 m<div class="bar"></div></div>
+
+<canvas id="c"></canvas>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+// ---------------------------------------------------------------
+// GEOMETRY INPUT (edit these to match the confirmed AB-61 design)
+// ---------------------------------------------------------------
+const G = {
+  B: 6.0, B_top: 4.0, H: 4.5, W: 4.5,
+  toe_L: 1.2, toe_H: 1.0,
+  D: 1.0, t_wall: 0.09,
+  h_pipe: 2.8, x_pipe: 3.0, y_pipe: 2.25,
+  delta: 12, delta_p: 10, theta_h: 0,
+  L: 5.5, Lp: 5.5,
+  x_bar: 2.9, y_bar: 2.25, h_cg: 1.9,
+  gamma_c: 2.4,      // assumed unit weight of concrete, t/m3
+  Px_placeholder: 45 // t — pipe thrust, PLACEHOLDER pending C-program confirmation
+};
+
+const inset = (G.B - G.B_top) / 2;
+const outline = [
+  { x: -G.toe_L, z: 0 },
+  { x: G.B, z: 0 },
+  { x: inset + G.B_top, z: G.H },
+  { x: inset, z: G.H },
+  { x: 0, z: G.toe_H },
+  { x: -G.toe_L, z: G.toe_H }
+];
+
+// Shoelace formula -> cross-section area -> volume -> self-weight
+function polygonArea(pts) {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p1 = pts[i], p2 = pts[(i + 1) % pts.length];
+    a += p1.x * p2.z - p2.x * p1.z;
+  }
+  return Math.abs(a) / 2;
+}
+const crossSectionArea = polygonArea(outline);
+const volume = crossSectionArea * G.W;
+const selfWeight = volume * G.gamma_c;
+
+// ---------------------------------------------------------------
+// RENDERER / SCENE
+// ---------------------------------------------------------------
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87a0b8);
+scene.fog = new THREE.Fog(0x87a0b8, 35, 75);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.08, 200);
+const focus = new THREE.Vector3(G.B / 2 - 0.2, G.H * 0.32, 0);
+camera.position.set(14, 9, 15);
+
+const controls = new OrbitControls(camera, canvas);
+controls.target.copy(focus);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.maxPolarAngle = Math.PI * 0.49;
+
+scene.add(new THREE.HemisphereLight(0xc8d8e8, 0x3d4a3a, 0.55));
+const sun = new THREE.DirectionalLight(0xfff5e6, 1.6);
+sun.position.set(18, 28, 12);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 60;
+sun.shadow.camera.left = -20; sun.shadow.camera.right = 20;
+sun.shadow.camera.top = 20; sun.shadow.camera.bottom = -20;
+sun.shadow.bias = -0.0003;
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0xa0b8d0, 0.35);
+fill.position.set(-10, 8, -12);
+scene.add(fill);
+
+// ---------------------------------------------------------------
+// TEXTURES
+// ---------------------------------------------------------------
+function concreteTexture(size = 512) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#9aa3a8'; ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 8000; i++) {
+    const x = Math.random() * size, y = Math.random() * size, s = 0.5 + Math.random() * 2;
+    const g = 140 + Math.random() * 50;
+    ctx.fillStyle = `rgba(${g},${g - 5},${g - 10},${0.15 + Math.random() * 0.25})`;
+    ctx.fillRect(x, y, s, s);
+  }
+  ctx.strokeStyle = 'rgba(80,80,80,0.12)'; ctx.lineWidth = 2;
+  for (let y = 40; y < size; y += 70) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size, y); ctx.stroke(); }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(2.5, 2.5);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+function steelTexture(size = 256) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  const grd = ctx.createLinearGradient(0, 0, size, 0);
+  grd.addColorStop(0, '#6a7a88'); grd.addColorStop(0.3, '#9aabba'); grd.addColorStop(0.5, '#c0cdd8');
+  grd.addColorStop(0.7, '#8a9aaa'); grd.addColorStop(1, '#6a7a88');
+  ctx.fillStyle = grd; ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 40; i++) {
+    ctx.strokeStyle = `rgba(255,255,255,${0.03 + Math.random() * 0.05})`; ctx.lineWidth = 1;
+    const y = Math.random() * size;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size, y); ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(4, 1);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const concTex = concreteTexture();
+const steelTex = steelTexture();
+
+// ---------------------------------------------------------------
+// GROUND
+// ---------------------------------------------------------------
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x5a6b48, roughness: 0.95, metalness: 0.0 });
+const ground = new THREE.Mesh(new THREE.CircleGeometry(28, 64), groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const pad = new THREE.Mesh(
+  new THREE.CylinderGeometry(5.5, 5.8, 0.12, 48),
+  new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.9, metalness: 0.05 })
+);
+pad.position.set(G.B / 2 - 0.2, 0.06, 0);
+pad.receiveShadow = true;
+scene.add(pad);
+
+const gridHelper = new THREE.GridHelper(20, 20, 0x2dd4bf, 0x1f3a4a);
+gridHelper.position.set(G.B / 2 - 0.2, 0.02, 0);
+scene.add(gridHelper);
+
+// ---------------------------------------------------------------
+// BLOCK
+// ---------------------------------------------------------------
+const shape = new THREE.Shape();
+outline.forEach((p, i) => { i === 0 ? shape.moveTo(p.x, p.z) : shape.lineTo(p.x, p.z); });
+shape.closePath();
+const geo = new THREE.ExtrudeGeometry(shape, { depth: G.W, bevelEnabled: false });
+geo.translate(0, 0, -G.W / 2);
+geo.computeVertexNormals();
+
+const blockMat = new THREE.MeshStandardMaterial({
+  map: concTex, color: 0xb0b8bc, transparent: true, opacity: 0.78,
+  metalness: 0.05, roughness: 0.82, side: THREE.DoubleSide, depthWrite: true
+});
+const blockMesh = new THREE.Mesh(geo, blockMat);
+blockMesh.castShadow = true;
+blockMesh.receiveShadow = true;
+scene.add(blockMesh);
+
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x4a5560, transparent: true, opacity: 0.55 });
+scene.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 20), edgeMat));
+
+// ---------------------------------------------------------------
+// PENSTOCK (hollow steel pipe)
+// ---------------------------------------------------------------
+const toRad = d => d * Math.PI / 180;
+const upFlow = new THREE.Vector3(Math.cos(toRad(G.delta)), Math.sin(toRad(G.delta)), 0).normalize();
+let dnFlow = new THREE.Vector3(
+  Math.cos(toRad(G.delta_p)) * Math.cos(toRad(G.theta_h)),
+  Math.sin(toRad(G.delta_p)),
+  -Math.cos(toRad(G.delta_p)) * Math.sin(toRad(G.theta_h))
+).normalize();
+if (dnFlow.x < 0.2) { dnFlow.x = 0.2; dnFlow.normalize(); }
+
+const pipeZ = G.y_pipe - G.W / 2;
+const bend = new THREE.Vector3(G.x_pipe, G.h_pipe, pipeZ);
+const upFar = bend.clone().addScaledVector(upFlow, -G.L);
+const dnFar = bend.clone().addScaledVector(dnFlow, G.Lp);
+
+const rOuter = Math.min(G.D / 2, G.W * 0.12, G.H * 0.12, 0.48);
+const rInner = Math.max(rOuter - G.t_wall, rOuter * 0.72);
+
+const steelMat = new THREE.MeshStandardMaterial({
+  map: steelTex, color: 0xa8b8c8, metalness: 0.88, roughness: 0.28, envMapIntensity: 1.1, side: THREE.DoubleSide
+});
+const boreMat = new THREE.MeshStandardMaterial({ color: 0x1a1f28, metalness: 0.7, roughness: 0.55, side: THREE.BackSide });
+const flangeMat = new THREE.MeshStandardMaterial({ color: 0x8a9aaa, metalness: 0.85, roughness: 0.3 });
+
+function hollowPipe(a, b, rOut, rIn) {
+  const group = new THREE.Group();
+  const dir = b.clone().sub(a);
+  const len = dir.length();
+  const mid = a.clone().add(b).multiplyScalar(0.5);
+  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+
+  const outer = new THREE.Mesh(new THREE.CylinderGeometry(rOut, rOut, len, 48, 1, true), steelMat);
+  outer.quaternion.copy(quat); outer.position.copy(mid); outer.castShadow = true; outer.receiveShadow = true;
+  group.add(outer);
+
+  const inner = new THREE.Mesh(new THREE.CylinderGeometry(rIn, rIn, len + 0.04, 48, 1, true), boreMat);
+  inner.quaternion.copy(quat); inner.position.copy(mid);
+  group.add(inner);
+
+  function flange(pt, toward) {
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(rIn * 0.98, rOut * 1.08, 40), flangeMat);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), toward.clone().normalize());
+    ring.quaternion.copy(q); ring.position.copy(pt); g.add(ring);
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(rOut * 1.02, 0.025, 8, 40), flangeMat);
+    lip.quaternion.copy(q); lip.position.copy(pt); g.add(lip);
+    group.add(g);
+  }
+  flange(a, dir); flange(b, dir);
+  return group;
+}
+scene.add(hollowPipe(upFar, bend, rOuter, rInner));
+scene.add(hollowPipe(bend, dnFar, rOuter, rInner));
+
+const collar = new THREE.Mesh(
+  new THREE.TorusGeometry(rOuter * 1.02, rOuter * 0.18, 16, 40),
+  new THREE.MeshStandardMaterial({ color: 0xc4a035, metalness: 0.75, roughness: 0.35, emissive: 0x3a2a08, emissiveIntensity: 0.08 })
+);
+collar.position.copy(bend); collar.rotation.y = Math.PI / 2; collar.castShadow = true;
+scene.add(collar);
+
+const cgPos = new THREE.Vector3(G.x_bar, G.h_cg, G.y_bar - G.W / 2);
+const cg = new THREE.Mesh(
+  new THREE.SphereGeometry(0.12, 16, 12),
+  new THREE.MeshStandardMaterial({ color: 0xe8a317, metalness: 0.5, roughness: 0.35, emissive: 0xa07010, emissiveIntensity: 0.25 })
+);
+cg.position.copy(cgPos);
+scene.add(cg);
+
+// ---------------------------------------------------------------
+// TEXT SPRITES (billboarded labels for dimensions / forces / axes)
+// ---------------------------------------------------------------
+function makeTextSprite(text, opts = {}) {
+  const { color = '#c9a227', bg = 'rgba(10,15,24,0.72)', fontSize = 42, scale = 0.011 } = opts;
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d');
+  ctx.font = `600 ${fontSize}px Consolas, monospace`;
+  const pad = 14;
+  const w = ctx.measureText(text).width + pad * 2;
+  const h = fontSize + pad * 1.2;
+  c.width = w; c.height = h;
+  ctx.font = `600 ${fontSize}px Consolas, monospace`;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.strokeRect(1, 1, w - 2, h - 2);
+  ctx.fillStyle = color;
+  ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+  ctx.fillText(text, w / 2, h / 2 + 1);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, depthWrite: false, transparent: true });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(w * scale, h * scale, 1);
+  sprite.renderOrder = 999;
+  return sprite;
+}
+
+// ---------------------------------------------------------------
+// DIMENSIONS (CAD-style annotation lines + labels)
+// ---------------------------------------------------------------
+const dimGroup = new THREE.Group();
+const dimMat = new THREE.LineBasicMaterial({ color: 0xc9a227 });
+
+function addDimension(p1, p2, offsetDir, offsetDist, label) {
+  const o1 = p1.clone().addScaledVector(offsetDir, offsetDist);
+  const o2 = p2.clone().addScaledVector(offsetDir, offsetDist);
+  dimGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([p1, o1]), dimMat));
+  dimGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([p2, o2]), dimMat));
+  dimGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([o1, o2]), dimMat));
+  const mid = o1.clone().add(o2).multiplyScalar(0.5);
+  const label3d = makeTextSprite(label);
+  label3d.position.copy(mid);
+  dimGroup.add(label3d);
+}
+
+const zFront = -G.W / 2, zBack = G.W / 2;
+// Base length B (upstream face x=0 to downstream heel x=B), offset toward viewer
+addDimension(
+  new THREE.Vector3(0, 0, zFront), new THREE.Vector3(G.B, 0, zFront),
+  new THREE.Vector3(0, 0, -1), 0.9, `B = ${G.B.toFixed(1)} m`
+);
+// Toe length
+addDimension(
+  new THREE.Vector3(-G.toe_L, 0, zFront), new THREE.Vector3(0, 0, zFront),
+  new THREE.Vector3(0, 0, -1), 0.9, `toe_L = ${G.toe_L.toFixed(1)} m`
+);
+// Top width B_top
+addDimension(
+  new THREE.Vector3(inset, G.H, zFront), new THREE.Vector3(inset + G.B_top, G.H, zFront),
+  new THREE.Vector3(0, 1, 0), 0.6, `B_top = ${G.B_top.toFixed(1)} m`
+);
+// Overall height H
+addDimension(
+  new THREE.Vector3(G.B, 0, zFront), new THREE.Vector3(G.B, G.H, zFront),
+  new THREE.Vector3(1, 0, 0), 0.9, `H = ${G.H.toFixed(1)} m`
+);
+// Toe height
+addDimension(
+  new THREE.Vector3(-G.toe_L, 0, zFront), new THREE.Vector3(-G.toe_L, G.toe_H, zFront),
+  new THREE.Vector3(-1, 0, 0), 0.7, `toe_H = ${G.toe_H.toFixed(1)} m`
+);
+// Width W (along Z, below base)
+addDimension(
+  new THREE.Vector3(G.B * 0.5, 0, zFront), new THREE.Vector3(G.B * 0.5, 0, zBack),
+  new THREE.Vector3(0, -1, 0), 0.7, `W = ${G.W.toFixed(1)} m`
+);
+// Pipe diameter D, near the bend
+addDimension(
+  bend.clone().add(new THREE.Vector3(0, -rOuter, 0)), bend.clone().add(new THREE.Vector3(0, rOuter, 0)),
+  new THREE.Vector3(0, 0, 1), 0.5, `D = ${G.D.toFixed(2)} m`
+);
+scene.add(dimGroup);
+
+// ---------------------------------------------------------------
+// FORCE VECTORS (self-weight + placeholder pipe thrust)
+// ---------------------------------------------------------------
+const forceGroup = new THREE.Group();
+function addForceArrow(origin, dir, length, hexColor, label) {
+  const arrow = new THREE.ArrowHelper(dir.clone().normalize(), origin, length, hexColor, length * 0.22, length * 0.13);
+  forceGroup.add(arrow);
+  const tip = origin.clone().addScaledVector(dir.clone().normalize(), length);
+  const l = makeTextSprite(label, { color: '#' + hexColor.toString(16).padStart(6, '0') });
+  l.position.copy(tip).add(new THREE.Vector3(0, 0.15, 0));
+  forceGroup.add(l);
+}
+// Self-weight, acting down through CG
+addForceArrow(cgPos, new THREE.Vector3(0, -1, 0), 1.8, 0x3b82f6, `W = ${selfWeight.toFixed(1)} t`);
+// Upstream & downstream pipe thrust, acting along pipe axis at the bend (placeholder magnitude)
+addForceArrow(bend, upFlow.clone().negate(), 1.6, 0xef4444, `Fu ≈ ${G.Px_placeholder} t*`);
+addForceArrow(bend, dnFlow.clone(), 1.6, 0xef4444, `Fd ≈ ${G.Px_placeholder} t*`);
+scene.add(forceGroup);
+
+// ---------------------------------------------------------------
+// AXIS TRIAD (global reference, offset from block)
+// ---------------------------------------------------------------
+const axisGroup = new THREE.Group();
+const axisOrigin = new THREE.Vector3(-G.toe_L - 1.2, 0, zFront - 1.2);
+function axisArrow(dir, len, hex, label) {
+  axisGroup.add(new THREE.ArrowHelper(dir, axisOrigin, len, hex, len * 0.2, len * 0.12));
+  const l = makeTextSprite(label, { color: '#' + hex.toString(16).padStart(6, '0'), fontSize: 34 });
+  l.position.copy(axisOrigin.clone().addScaledVector(dir, len + 0.25));
+  axisGroup.add(l);
+}
+axisArrow(new THREE.Vector3(1, 0, 0), 1.4, 0x22c55e, 'X (downstream)');
+axisArrow(new THREE.Vector3(0, 1, 0), 1.4, 0x22c55e, 'Y (elevation)');
+axisArrow(new THREE.Vector3(0, 0, 1), 1.4, 0x22c55e, 'Z (cross-valley)');
+scene.add(axisGroup);
+
+// ---------------------------------------------------------------
+// DATA PANEL
+// ---------------------------------------------------------------
+function row(k, v) { return `<tr><td class="k">${k}</td><td class="v">${v}</td></tr>`; }
+document.getElementById('geomTable').innerHTML =
+  row('B (base)', G.B.toFixed(2)) +
+  row('B_top', G.B_top.toFixed(2)) +
+  row('H (height)', G.H.toFixed(2)) +
+  row('W (width)', G.W.toFixed(2)) +
+  row('toe_L', G.toe_L.toFixed(2)) +
+  row('toe_H', G.toe_H.toFixed(2)) +
+  row('D (pipe OD)', G.D.toFixed(2)) +
+  row('δ up / δ down', `${G.delta}° / ${G.delta_p}°`);
+document.getElementById('derivedTable').innerHTML =
+  row('Cross-section A', crossSectionArea.toFixed(2) + ' m²') +
+  row('Volume V', volume.toFixed(2) + ' m³') +
+  row('γ (assumed)', G.gamma_c.toFixed(2) + ' t/m³') +
+  row('Self-weight W', selfWeight.toFixed(1) + ' t');
+
+// ---------------------------------------------------------------
+// UI CONTROLS
+// ---------------------------------------------------------------
+document.getElementById('btn-reset').onclick = () => {
+  camera.position.set(14, 9, 15); controls.target.copy(focus); controls.update();
+};
+document.getElementById('btn-front').onclick = () => {
+  camera.position.set(focus.x, focus.y, 16); controls.target.copy(focus); controls.update();
+};
+document.getElementById('btn-side').onclick = () => {
+  camera.position.set(focus.x + 16, focus.y, 0); controls.target.copy(focus); controls.update();
+};
+document.getElementById('btn-top').onclick = () => {
+  camera.position.set(focus.x, focus.y + 16, 0.01); controls.target.copy(focus); controls.update();
+};
+
+let wire = false;
+document.getElementById('btn-wire').onclick = (e) => {
+  wire = !wire;
+  blockMat.wireframe = wire;
+  blockMat.opacity = wire ? 1 : 0.78;
+  e.target.classList.toggle('active', wire);
+};
+document.getElementById('btn-dim').onclick = (e) => {
+  dimGroup.visible = !dimGroup.visible;
+  e.target.classList.toggle('active', dimGroup.visible);
+};
+document.getElementById('btn-forces').onclick = (e) => {
+  forceGroup.visible = !forceGroup.visible;
+  e.target.classList.toggle('active', forceGroup.visible);
+};
+document.getElementById('btn-grid').onclick = (e) => {
+  gridHelper.visible = !gridHelper.visible;
+  axisGroup.visible = !axisGroup.visible;
+  e.target.classList.toggle('active', gridHelper.visible);
+};
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+(function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+})();
+</script>
+</body>
+</html>
